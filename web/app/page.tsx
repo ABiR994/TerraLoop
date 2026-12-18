@@ -1,3 +1,10 @@
+import { PublicShell } from '@/components/site/public-shell';
+import { HomeContent } from '@/components/site/home-content';
+
 export default function HomePage() {
-  return <main className="min-h-screen bg-white" />;
+  return (
+    <PublicShell>
+      <HomeContent />
+    </PublicShell>
+  );
 }
