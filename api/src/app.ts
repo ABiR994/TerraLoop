@@ -1,6 +1,8 @@
 import cors from 'cors';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import { toNodeHandler } from 'better-auth/node';
 import { env } from './config/env.ts';
+import { auth } from './lib/auth.ts';
 import { AppError, sendError } from './lib/http-error.ts';
 import router from './routes/index.ts';
 
@@ -13,6 +15,8 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
+
+app.all('/api/auth/{*any}', toNodeHandler(auth));
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json({ limit: '5mb' }));
