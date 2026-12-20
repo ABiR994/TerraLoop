@@ -182,15 +182,24 @@ paymentRouter.post('/init', requireRole('CUSTOMER'), async (req: Request, res: R
       cus_email: user.email || 'customer@terraloop.local',
       cus_add1: request.pickupAddress,
       cus_city: request.city,
+      cus_state: request.city,
+      cus_postcode: '1000',
       cus_country: 'Bangladesh',
       cus_phone: user.phone || '01700000000',
     });
 
     if (!response?.GatewayPageURL) {
+      console.error('SSLCommerz init response:', JSON.stringify(response));
       await Payment.updateOne({ transactionId: tranId }, { $set: { status: 'FAILED', rawStatus: 'NO_GATEWAY_URL' } });
       request.paymentStatus = 'FAILED';
       await request.save();
-      sendError(res, 502, 'UPSTREAM_ERROR', 'Payment gateway did not return a checkout URL.');
+      const reason = (response as { failedreason?: string } | undefined)?.failedreason;
+      sendError(
+        res,
+        502,
+        'UPSTREAM_ERROR',
+        `Payment gateway did not return a checkout URL.${reason ? ` Reason: ${reason}` : ''}`
+      );
       return;
     }
 
