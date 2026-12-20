@@ -1,3 +1,4 @@
+import { ensureMongoose } from './config/db.ts';
 import cors from 'cors';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { toNodeHandler } from 'better-auth/node';
@@ -20,6 +21,15 @@ app.all('/api/auth/{*any}', toNodeHandler(auth));
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json({ limit: '5mb' }));
+
+app.use('/api/v1', async (_req: Request, _res: Response, next: NextFunction) => {
+  try {
+    await ensureMongoose();
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
 
 app.use('/api/v1', router);
 
