@@ -24,6 +24,7 @@
     "mongoose": "^8.14.0",
     "multer": "^1.4.5-lts.2",
     "sslcommerz-lts": "^1.2.0",
+    "stripe": "^23.4.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {

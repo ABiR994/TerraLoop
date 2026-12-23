@@ -8,6 +8,7 @@ export interface IPayment extends Document {
   customerName: string;
   transactionId: string;
   validationId?: string | null;
+  providerSessionId?: string | null;
   amount: number;
   currency: string;
   provider: string;
@@ -33,9 +34,10 @@ const paymentSchema = new Schema<IPayment>(
     customerName: { type: String, default: '' },
     transactionId: { type: String, required: true, unique: true, index: true },
     validationId: { type: String, default: null },
+    providerSessionId: { type: String, default: null },
     amount: { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'BDT' },
-    provider: { type: String, default: 'SSLCOMMERZ' },
+    provider: { type: String, default: 'STRIPE' },
     paymentMethod: { type: String, default: null },
     bankTranId: { type: String, default: null },
     status: {

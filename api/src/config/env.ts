@@ -19,6 +19,12 @@ export const env = {
   sslcommerzStoreId: process.env.SSLCOMMERZ_STORE_ID ?? '',
   sslcommerzStorePass: process.env.SSLCOMMERZ_STORE_PASS ?? '',
   sslcommerzIsLive: process.env.SSLCOMMERZ_STORE_IS_LIVE === 'true',
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
+  // Charge currency sent to Stripe: 'bdt' (default) or 'usd'. For any non-BDT
+  // currency, the BDT fee is divided by STRIPE_BDT_PER_USD to get the amount.
+  stripeCurrency: (process.env.STRIPE_CURRENCY ?? 'bdt').toLowerCase(),
+  stripeBdtPerUsd: Number(process.env.STRIPE_BDT_PER_USD ?? 122),
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
   geminiModel: process.env.GEMINI_AI_MODEL ?? 'gemini-2.5-flash',
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME ?? '',

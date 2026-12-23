@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { Types } from 'mongoose';
-import SSLCommerzPayment from 'sslcommerz-lts';
+import Stripe from 'stripe';
 import { z } from 'zod';
 import { env } from '../../config/env.ts';
 import { sendError } from '../../lib/http-error.ts';
@@ -15,15 +15,17 @@ const initSchema = z.object({
   requestId: z.string().min(1),
 });
 
-function createSslClient() {
-  if (!env.sslcommerzStoreId || !env.sslcommerzStorePass) {
-    return null;
-  }
-  return new SSLCommerzPayment(
-    env.sslcommerzStoreId,
-    env.sslcommerzStorePass,
-    env.sslcommerzIsLive
-  );
+let stripeClient: Stripe | null = null;
+function getStripe(): Stripe | null {
+  if (!env.stripeSecretKey) return null;
+  if (!stripeClient) stripeClient = new Stripe(env.stripeSecretKey);
+  return stripeClient;
+}
+
+// Converts the BDT fee (saved in the database) into the Stripe charge amount in minor units.
+function toStripeMinorUnits(feeBdt: number): number {
+  const major = env.stripeCurrency === 'bdt' ? feeBdt : feeBdt / env.stripeBdtPerUsd;
+  return Math.round(major * 100);
 }
 
 function isDuplicateKey(error: unknown): boolean {
@@ -88,7 +90,7 @@ paymentRouter.get('/:id', requireAuth, async (req: Request, res: Response) => {
   res.json({ data: payment });
 });
 
-// Customer: initialize SSLCommerz payment session (amount strictly from backend finalFee!)
+// Customer: create a Stripe Checkout Session (amount strictly from backend finalFee!)
 paymentRouter.post('/init', requireRole('CUSTOMER'), async (req: Request, res: Response) => {
   const parsed = initSchema.safeParse(req.body);
   if (!parsed.success || !Types.ObjectId.isValid(parsed.data.requestId)) {
@@ -135,13 +137,24 @@ paymentRouter.post('/init', requireRole('CUSTOMER'), async (req: Request, res: R
     return;
   }
 
-  const sslcz = createSslClient();
-  if (!sslcz) {
+  const stripe = getStripe();
+  if (!stripe) {
     sendError(
       res,
       503,
       'PAYMENT_UNAVAILABLE',
-      'SSLCommerz credentials are not configured yet. Set SSLCOMMERZ_STORE_ID and SSLCOMMERZ_STORE_PASS in api/.env.'
+      'Stripe is not configured yet. Set STRIPE_SECRET_KEY in the API environment variables.'
+    );
+    return;
+  }
+
+  const unitAmount = toStripeMinorUnits(amount);
+  if (env.stripeCurrency === 'usd' && unitAmount < 50) {
+    sendError(
+      res,
+      400,
+      'AMOUNT_TOO_SMALL',
+      'The amount is below the minimum Stripe charge (0.50 USD). Collect a larger weight for this test.'
     );
     return;
   }
@@ -157,7 +170,7 @@ paymentRouter.post('/init', requireRole('CUSTOMER'), async (req: Request, res: R
     transactionId: tranId,
     amount,
     currency: 'BDT',
-    provider: 'SSLCOMMERZ',
+    provider: 'STRIPE',
     status: 'PENDING',
   });
 
@@ -166,86 +179,56 @@ paymentRouter.post('/init', requireRole('CUSTOMER'), async (req: Request, res: R
   await request.save();
 
   try {
-    const response = await sslcz.init({
-      total_amount: Number(amount.toFixed(2)),
-      currency: 'BDT',
-      tran_id: tranId,
-      success_url: `${env.serverHostUrl}/api/v1/payments/success`,
-      fail_url: `${env.serverHostUrl}/api/v1/payments/fail`,
-      cancel_url: `${env.serverHostUrl}/api/v1/payments/cancel`,
-      ipn_url: `${env.serverHostUrl}/api/v1/payments/ipn`,
-      shipping_method: 'NO',
-      product_name: `Waste Collection ${request.requestNumber}`,
-      product_category: 'Waste Management',
-      product_profile: 'general',
-      cus_name: user.name || 'Customer',
-      cus_email: user.email || 'customer@terraloop.local',
-      cus_add1: request.pickupAddress,
-      cus_city: request.city,
-      cus_state: request.city,
-      cus_postcode: '1000',
-      cus_country: 'Bangladesh',
-      cus_phone: user.phone || '01700000000',
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      client_reference_id: tranId,
+      customer_email: user.email || undefined,
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: env.stripeCurrency,
+            unit_amount: unitAmount,
+            product_data: { name: `Waste Collection ${request.requestNumber}` },
+          },
+        },
+      ],
+      metadata: {
+        tranId,
+        requestId: String(request._id),
+        requestNumber: request.requestNumber,
+      },
+      expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+      success_url: `${env.serverHostUrl}/api/v1/payments/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${env.serverHostUrl}/api/v1/payments/cancel?tran_id=${encodeURIComponent(tranId)}`,
     });
 
-    if (!response?.GatewayPageURL) {
-      console.error('SSLCommerz init response:', JSON.stringify(response));
-      await Payment.updateOne({ transactionId: tranId }, { $set: { status: 'FAILED', rawStatus: 'NO_GATEWAY_URL' } });
-      request.paymentStatus = 'FAILED';
-      await request.save();
-      const reason = (response as { failedreason?: string } | undefined)?.failedreason;
-      sendError(
-        res,
-        502,
-        'UPSTREAM_ERROR',
-        `Payment gateway did not return a checkout URL.${reason ? ` Reason: ${reason}` : ''}`
-      );
-      return;
+    if (!session.url) {
+      throw new Error('Stripe did not return a checkout URL.');
     }
 
-    res.json({ success: true, gatewayUrl: response.GatewayPageURL, transactionId: tranId });
+    await Payment.updateOne({ transactionId: tranId }, { $set: { providerSessionId: session.id } });
+    res.json({ success: true, gatewayUrl: session.url, transactionId: tranId });
   } catch (err) {
-    console.error('SSLCommerz init error:', err);
+    console.error('Stripe init error:', err);
     await Payment.updateOne({ transactionId: tranId }, { $set: { status: 'FAILED', rawStatus: 'INIT_ERROR' } });
     request.paymentStatus = 'FAILED';
     await request.save();
-    sendError(res, 502, 'UPSTREAM_ERROR', 'Unable to connect to SSLCommerz.');
+    const reason = err instanceof Error ? err.message : '';
+    sendError(res, 502, 'UPSTREAM_ERROR', `Unable to create the Stripe checkout session.${reason ? ` ${reason}` : ''}`);
   }
 });
 
-// Server-side verification helper — NEVER trusts frontend redirect alone!
-async function verifyAndCompleteTransaction(body: Record<string, unknown>): Promise<{
-  outcome: 'paid' | 'duplicate' | 'failed';
+type CompletionOutcome = {
+  outcome: 'paid' | 'duplicate' | 'failed' | 'pending';
   requestId?: string;
   tranId?: string;
-}> {
-  const valId = typeof body.val_id === 'string' ? body.val_id : '';
-  const fallbackTranId = typeof body.tran_id === 'string' ? body.tran_id : '';
+};
 
-  const sslcz = createSslClient();
-  if (!valId || !sslcz) {
-    if (fallbackTranId) {
-      await Payment.updateOne(
-        { transactionId: fallbackTranId, status: 'PENDING' },
-        { $set: { status: 'FAILED', rawStatus: 'MISSING_VALIDATION' } }
-      );
-    }
-    return { outcome: 'failed', tranId: fallbackTranId };
-  }
-
-  let validation;
-  try {
-    validation = await sslcz.validate({ val_id: valId });
-  } catch (err) {
-    console.error('SSLCommerz validation failed:', err);
-    return { outcome: 'failed', tranId: fallbackTranId };
-  }
-
-  if (validation?.status !== 'VALID' && validation?.status !== 'VALIDATED') {
-    return { outcome: 'failed', tranId: fallbackTranId };
-  }
-
-  const tranId = validation.tran_id || fallbackTranId;
+// Server-side verification helper. The session always comes from Stripe's API
+// (or a signature-verified webhook) — NEVER from the browser redirect alone.
+async function completeFromStripeSession(session: Stripe.Checkout.Session): Promise<CompletionOutcome> {
+  const tranId = session.metadata?.tranId || session.client_reference_id || '';
   if (!tranId) {
     return { outcome: 'failed' };
   }
@@ -254,46 +237,57 @@ async function verifyAndCompleteTransaction(body: Record<string, unknown>): Prom
   if (!payment) {
     return { outcome: 'failed', tranId };
   }
+  const requestId = String(payment.requestId);
 
   if (payment.status === 'PAID') {
-    return { outcome: 'duplicate', requestId: String(payment.requestId), tranId };
+    return { outcome: 'duplicate', requestId, tranId };
+  }
+
+  if (payment.providerSessionId && payment.providerSessionId !== session.id) {
+    return { outcome: 'failed', requestId, tranId };
+  }
+
+  if (session.payment_status !== 'paid') {
+    // Not paid (yet): never mark as PAID.
+    return { outcome: 'pending', requestId, tranId };
   }
 
   const request = await CollectionRequest.findById(payment.requestId);
   if (!request) {
-    return { outcome: 'failed', tranId };
+    return { outcome: 'failed', requestId, tranId };
   }
 
   if (request.paymentStatus === 'PAID') {
-    return { outcome: 'duplicate', requestId: String(request._id), tranId };
+    return { outcome: 'duplicate', requestId, tranId };
   }
 
-  const reportedAmount = Number(validation.amount);
-  const reportedCurrency = validation.currency ?? validation.currency_type ?? 'BDT';
+  const expectedMinor = toStripeMinorUnits(Number(request.finalFee ?? 0));
   if (
-    !Number.isFinite(reportedAmount) ||
-    Math.abs(reportedAmount - Number(request.finalFee ?? 0)) > 0.01 ||
-    reportedCurrency !== 'BDT'
+    session.amount_total !== expectedMinor ||
+    (session.currency ?? '').toLowerCase() !== env.stripeCurrency
   ) {
     payment.status = 'FAILED';
     payment.rawStatus = 'AMOUNT_MISMATCH';
     await payment.save();
     request.paymentStatus = 'FAILED';
     await request.save();
-    return { outcome: 'failed', requestId: String(request._id), tranId };
+    return { outcome: 'failed', requestId, tranId };
   }
+
+  const paymentIntentId =
+    typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id ?? null;
 
   try {
     payment.status = 'PAID';
-    payment.validationId = valId;
-    payment.paymentMethod = validation.card_type ?? 'SSLCommerz';
-    payment.bankTranId = validation.bank_tran_id ?? null;
-    payment.rawStatus = validation.status;
+    payment.validationId = paymentIntentId;
+    payment.providerSessionId = session.id;
+    payment.paymentMethod = 'Stripe (card)';
+    payment.rawStatus = 'paid';
     payment.paidAt = new Date();
     await payment.save();
   } catch (error) {
     if (isDuplicateKey(error)) {
-      return { outcome: 'duplicate', requestId: String(request._id), tranId };
+      return { outcome: 'duplicate', requestId, tranId };
     }
     throw error;
   }
@@ -304,7 +298,7 @@ async function verifyAndCompleteTransaction(body: Record<string, unknown>): Prom
     status: 'PAID',
     changedAt: new Date(),
     changedBy: 'SYSTEM',
-    note: `Verified SSLCommerz payment (${tranId}).`,
+    note: `Verified Stripe payment (${tranId}).`,
   });
   await request.save();
 
@@ -333,54 +327,42 @@ async function verifyAndCompleteTransaction(body: Record<string, unknown>): Prom
     ),
   ]);
 
-  return { outcome: 'paid', requestId: String(request._id), tranId };
+  return { outcome: 'paid', requestId, tranId };
 }
 
-paymentRouter.post('/success', async (req: Request, res: Response) => {
-  const body =
-    typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {};
-  const result = await verifyAndCompleteTransaction(body);
+function redirectQuery(result: { requestId?: string; tranId?: string }): string {
   const query = new URLSearchParams();
   if (result.requestId) query.set('requestId', result.requestId);
   if (result.tranId) query.set('tranId', result.tranId);
+  return query.toString();
+}
 
-  if (result.outcome === 'paid' || result.outcome === 'duplicate') {
-    res.redirect(303, `${env.clientHostUrl}/payment/success?${query.toString()}`);
-    return;
-  }
-  res.redirect(303, `${env.clientHostUrl}/payment/failure?${query.toString()}`);
-});
+// Stripe sends the customer's browser here after checkout. We re-fetch the session from Stripe.
+paymentRouter.get('/success', async (req: Request, res: Response) => {
+  const sessionId = typeof req.query.session_id === 'string' ? req.query.session_id : '';
+  const stripe = getStripe();
 
-paymentRouter.post('/fail', async (req: Request, res: Response) => {
-  const body =
-    typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {};
-  const tranId = typeof body.tran_id === 'string' ? body.tran_id : '';
-  let requestId = '';
-
-  if (tranId) {
-    const payment = await Payment.findOne({ transactionId: tranId });
-    if (payment && payment.status !== 'PAID') {
-      payment.status = 'FAILED';
-      payment.rawStatus = 'GATEWAY_FAILED';
-      await payment.save();
-      requestId = String(payment.requestId);
-      await CollectionRequest.updateOne(
-        { _id: payment.requestId, paymentStatus: { $ne: 'PAID' } },
-        { $set: { paymentStatus: 'FAILED' } }
-      );
+  let result: CompletionOutcome = { outcome: 'failed' };
+  if (stripe && sessionId.startsWith('cs_')) {
+    try {
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      result = await completeFromStripeSession(session);
+    } catch (err) {
+      console.error('Stripe session verification failed:', err);
     }
   }
 
-  const query = new URLSearchParams();
-  if (requestId) query.set('requestId', requestId);
-  if (tranId) query.set('tranId', tranId);
-  res.redirect(303, `${env.clientHostUrl}/payment/failure?${query.toString()}`);
+  const query = redirectQuery(result);
+  if (result.outcome === 'paid' || result.outcome === 'duplicate') {
+    res.redirect(303, `${env.clientHostUrl}/payment/success?${query}`);
+    return;
+  }
+  res.redirect(303, `${env.clientHostUrl}/payment/failure?${query}`);
 });
 
-paymentRouter.post('/cancel', async (req: Request, res: Response) => {
-  const body =
-    typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {};
-  const tranId = typeof body.tran_id === 'string' ? body.tran_id : '';
+// Customer pressed "back" / cancel on the Stripe page.
+paymentRouter.get('/cancel', async (req: Request, res: Response) => {
+  const tranId = typeof req.query.tran_id === 'string' ? req.query.tran_id : '';
   let requestId = '';
 
   if (tranId) {
@@ -397,15 +379,56 @@ paymentRouter.post('/cancel', async (req: Request, res: Response) => {
     }
   }
 
-  const query = new URLSearchParams();
-  if (requestId) query.set('requestId', requestId);
-  if (tranId) query.set('tranId', tranId);
-  res.redirect(303, `${env.clientHostUrl}/payment/cancel?${query.toString()}`);
+  res.redirect(303, `${env.clientHostUrl}/payment/cancel?${redirectQuery({ requestId, tranId })}`);
 });
 
-paymentRouter.post('/ipn', async (req: Request, res: Response) => {
-  const body =
-    typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {};
-  const result = await verifyAndCompleteTransaction(body);
-  res.json({ received: true, outcome: result.outcome });
+// Stripe webhook (backup confirmation). Signature-verified; uses the raw request body.
+paymentRouter.post('/webhook', async (req: Request, res: Response) => {
+  const stripe = getStripe();
+  if (!stripe || !env.stripeWebhookSecret) {
+    sendError(res, 503, 'WEBHOOK_UNAVAILABLE', 'Stripe webhook is not configured.');
+    return;
+  }
+
+  const signature = req.headers['stripe-signature'];
+  if (typeof signature !== 'string' || !Buffer.isBuffer(req.body)) {
+    sendError(res, 400, 'INVALID_WEBHOOK', 'Missing signature or raw body.');
+    return;
+  }
+
+  let event: Stripe.Event;
+  try {
+    event = stripe.webhooks.constructEvent(req.body, signature, env.stripeWebhookSecret);
+  } catch (err) {
+    console.error('Stripe webhook signature verification failed:', err);
+    sendError(res, 400, 'INVALID_SIGNATURE', 'Webhook signature verification failed.');
+    return;
+  }
+
+  if (
+    event.type === 'checkout.session.completed' ||
+    event.type === 'checkout.session.async_payment_succeeded'
+  ) {
+    await completeFromStripeSession(event.data.object as Stripe.Checkout.Session);
+  } else if (
+    event.type === 'checkout.session.expired' ||
+    event.type === 'checkout.session.async_payment_failed'
+  ) {
+    const session = event.data.object as Stripe.Checkout.Session;
+    const tranId = session.metadata?.tranId || session.client_reference_id || '';
+    if (tranId) {
+      const payment = await Payment.findOne({ transactionId: tranId, status: 'PENDING' });
+      if (payment) {
+        payment.status = 'FAILED';
+        payment.rawStatus = event.type === 'checkout.session.expired' ? 'SESSION_EXPIRED' : 'ASYNC_FAILED';
+        await payment.save();
+        await CollectionRequest.updateOne(
+          { _id: payment.requestId, paymentStatus: { $ne: 'PAID' } },
+          { $set: { paymentStatus: 'FAILED' } }
+        );
+      }
+    }
+  }
+
+  res.json({ received: true });
 });
