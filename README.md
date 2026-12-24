@@ -64,7 +64,7 @@ The application is a Next.js frontend with Better Auth, backed by a separate Exp
 
 | Role | Email | Password |
 |---|---|---|
-| Admin | `admin@terraloop.com` | `<ADMIN_PASSWORD>` *(replace with the password you seeded)* |
+| Admin | `admin@terraloop.com` | `Qp763X4i=\|9` |
 | Operator | `operator@terraloop.com` | `Operator@12345` |
 | Customer | `customer@terraloop.com` | `Customer@12345` |
 
