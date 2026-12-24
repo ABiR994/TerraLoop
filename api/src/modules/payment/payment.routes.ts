@@ -64,32 +64,6 @@ paymentRouter.get('/', requireAuth, async (req: Request, res: Response) => {
   res.json({ data, pagination: buildPaginationMeta(page, limit, total) });
 });
 
-paymentRouter.get('/:id', requireAuth, async (req: Request, res: Response) => {
-  const id = String(req.params.id);
-  if (!Types.ObjectId.isValid(id)) {
-    sendError(res, 400, 'INVALID_ID', 'Invalid payment ID.');
-    return;
-  }
-
-  const payment = await Payment.findById(id).lean();
-  if (!payment) {
-    sendError(res, 404, 'NOT_FOUND', 'Payment record not found.');
-    return;
-  }
-
-  const user = res.locals.authUser!;
-  if (user.role === 'CUSTOMER' && payment.customerId !== user.userId) {
-    sendError(res, 403, 'FORBIDDEN', 'You can only view your own payment records.');
-    return;
-  }
-  if (user.role === 'OPERATOR') {
-    sendError(res, 403, 'FORBIDDEN', 'Access denied.');
-    return;
-  }
-
-  res.json({ data: payment });
-});
-
 // Customer: create a Stripe Checkout Session (amount strictly from backend finalFee!)
 paymentRouter.post('/init', requireRole('CUSTOMER'), async (req: Request, res: Response) => {
   const parsed = initSchema.safeParse(req.body);
@@ -431,4 +405,31 @@ paymentRouter.post('/webhook', async (req: Request, res: Response) => {
   }
 
   res.json({ received: true });
+});
+
+// NOTE: keep this parameterised route LAST so it never shadows /success, /cancel or /webhook.
+paymentRouter.get('/:id', requireAuth, async (req: Request, res: Response) => {
+  const id = String(req.params.id);
+  if (!Types.ObjectId.isValid(id)) {
+    sendError(res, 400, 'INVALID_ID', 'Invalid payment ID.');
+    return;
+  }
+
+  const payment = await Payment.findById(id).lean();
+  if (!payment) {
+    sendError(res, 404, 'NOT_FOUND', 'Payment record not found.');
+    return;
+  }
+
+  const user = res.locals.authUser!;
+  if (user.role === 'CUSTOMER' && payment.customerId !== user.userId) {
+    sendError(res, 403, 'FORBIDDEN', 'You can only view your own payment records.');
+    return;
+  }
+  if (user.role === 'OPERATOR') {
+    sendError(res, 403, 'FORBIDDEN', 'Access denied.');
+    return;
+  }
+
+  res.json({ data: payment });
 });
