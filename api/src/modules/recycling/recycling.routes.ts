@@ -167,22 +167,44 @@ recyclingRouter.post('/records', requireRole('OPERATOR'), async (req: Request, r
     return;
   }
 
-  const centerIds = [
+  // Resolve selected recycling centers (must be active when provided)
+  const requestedCenterIds = [
     ...new Set(
       parsed.data.entries
         .map((e) => e.recyclingCenterId)
-        .filter((id): id is string => Boolean(id) && Types.ObjectId.isValid(id as string))
+        .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
     ),
   ];
-  const centers = centerIds.length
+  if (requestedCenterIds.some((id) => !Types.ObjectId.isValid(id))) {
+    sendError(res, 400, 'INVALID_CENTER', 'Invalid recycling center selected.');
+    return;
+  }
+  const centers = requestedCenterIds.length
     ? await RecyclingCenter.find({
-        _id: { $in: centerIds.map((id) => new Types.ObjectId(id)) },
+        _id: { $in: requestedCenterIds.map((id) => new Types.ObjectId(id)) },
         isActive: true,
       }).lean()
     : [];
   const centerMap = new Map(centers.map((c) => [String(c._id), c]));
 
+  // PASS 1: validate every entry before anything is written (all-or-nothing)
+  const seenCategories = new Set<string>();
+  const planned: Array<{
+    item: (typeof request.items)[number];
+    entry: (typeof parsed.data.entries)[number];
+    actual: number;
+    recyclable: number;
+    nonRecyclable: number;
+    center: (typeof centers)[number] | null;
+  }> = [];
+
   for (const entry of parsed.data.entries) {
+    if (seenCategories.has(entry.categoryId)) {
+      sendError(res, 400, 'DUPLICATE_CATEGORY', 'Each waste category can only be submitted once.');
+      return;
+    }
+    seenCategories.add(entry.categoryId);
+
     const item = request.items.find((it) => String(it.categoryId) === entry.categoryId);
     if (!item) {
       sendError(res, 400, 'INVALID_CATEGORY', 'Category does not belong to this collection request.');
@@ -203,8 +225,25 @@ recyclingRouter.post('/records', requireRole('OPERATOR'), async (req: Request, r
       return;
     }
 
-    const center = entry.recyclingCenterId ? centerMap.get(entry.recyclingCenterId) : null;
+    let center: (typeof centers)[number] | null = null;
+    if (entry.recyclingCenterId && entry.recyclingCenterId.trim() !== '') {
+      center = centerMap.get(entry.recyclingCenterId) ?? null;
+      if (!center) {
+        sendError(
+          res,
+          400,
+          'INVALID_CENTER',
+          `The selected recycling center for ${item.categoryName} is not active or does not exist.`
+        );
+        return;
+      }
+    }
 
+    planned.push({ item, entry, actual, recyclable, nonRecyclable, center });
+  }
+
+  // PASS 2: everything is valid, now apply the changes
+  for (const { item, entry, actual, recyclable, nonRecyclable, center } of planned) {
     item.recyclableWeightKg = recyclable;
     item.nonRecyclableWeightKg = nonRecyclable;
     item.recyclingCenterId = center ? (center._id as Types.ObjectId) : undefined;

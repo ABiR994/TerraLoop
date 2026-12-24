@@ -1,8 +1,8 @@
 'use client';
 
 import * as React from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 
 interface ModalProps {
@@ -14,6 +14,7 @@ interface ModalProps {
   className?: string;
 }
 
+// shadcn/ui-style Dialog built on Radix UI primitives (focus trap, ESC, aria, scroll lock).
 export function Modal({
   open,
   onClose,
@@ -22,64 +23,47 @@ export function Modal({
   children,
   className,
 }: ModalProps) {
-  React.useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
   return (
-    <AnimatePresence>
-      {open ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
+    <DialogPrimitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px]" />
+        <DialogPrimitive.Content
+          {...(description ? {} : { 'aria-describedby': undefined })}
+          className={cn(
+            'fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg max-h-[90vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-line bg-white p-6 shadow-xl focus:outline-none',
+            className
+          )}
         >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
-            onClick={onClose}
-          />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className={cn(
-              'relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-line bg-white p-6 shadow-xl',
-              className
-            )}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                {title ? (
-                  <h2 className="font-heading text-lg font-semibold text-ink">
-                    {title}
-                  </h2>
-                ) : null}
-                {description ? (
-                  <p className="mt-1 text-sm text-ink-muted">{description}</p>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-sage hover:text-ink transition-colors cursor-pointer"
-                aria-label="Close modal"
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <DialogPrimitive.Title
+                className={cn(
+                  title ? 'font-heading text-lg font-semibold text-ink' : 'sr-only'
+                )}
               >
-                <X className="h-4 w-4" />
-              </button>
+                {title ?? 'Dialog'}
+              </DialogPrimitive.Title>
+              {description ? (
+                <DialogPrimitive.Description className="mt-1 text-sm text-ink-muted">
+                  {description}
+                </DialogPrimitive.Description>
+              ) : null}
             </div>
-            <div className="mt-4">{children}</div>
-          </motion.div>
-        </div>
-      ) : null}
-    </AnimatePresence>
+            <DialogPrimitive.Close
+              className="rounded-lg p-1.5 text-ink-muted hover:bg-sage hover:text-ink transition-colors cursor-pointer"
+              aria-label="Close modal"
+            >
+              <X className="h-4 w-4" />
+            </DialogPrimitive.Close>
+          </div>
+          <div className="mt-4">{children}</div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

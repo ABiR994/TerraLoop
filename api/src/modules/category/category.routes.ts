@@ -121,11 +121,12 @@ categoryRouter.patch('/:id', requireRole('ADMIN'), async (req: Request, res: Res
 
   const update: Record<string, unknown> = { ...parsed.data };
   if (parsed.data.name) {
-    update.slug = toSlug(parsed.data.name);
+    const slug = toSlug(parsed.data.name);
+    update.slug = slug;
     const conflict = await WasteCategory.findOne({
       _id: { $ne: id },
       $or: [
-        { slug: update.slug },
+        { slug },
         { name: { $regex: `^${escapeRegex(parsed.data.name)}$`, $options: 'i' } },
       ],
     });

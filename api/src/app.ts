@@ -1,4 +1,6 @@
 import cors from 'cors';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { toNodeHandler } from 'better-auth/node';
 import { ensureMongoose } from './config/db.ts';
@@ -8,6 +10,28 @@ import { AppError, sendError } from './lib/http-error.ts';
 import router from './routes/index.ts';
 
 const app: Express = express();
+
+// The API runs behind a proxy (Render / Vercel); needed for correct client IPs.
+app.set('trust proxy', env.trustProxyHops);
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+
+// Public AI endpoint: protect the Gemini quota (per-IP and overall caps).
+const chatPerIpLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 12,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: { code: 'RATE_LIMITED', message: 'Too many messages. Please wait a minute and try again.' } },
+});
+const chatGlobalLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: false,
+  legacyHeaders: false,
+  keyGenerator: () => 'global',
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: { code: 'RATE_LIMITED', message: 'The assistant is busy right now. Please try again shortly.' } },
+});
 
 app.use(
   cors({
@@ -24,6 +48,7 @@ app.use('/api/v1/payments/webhook', express.raw({ type: 'application/json' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json({ limit: '5mb' }));
 
+app.use('/api/v1/chat', chatPerIpLimiter, chatGlobalLimiter);
 // Serverless hosts (Vercel) never run server.ts, so connect Mongoose on demand.
 app.use('/api/v1', async (_req: Request, _res: Response, next: NextFunction) => {
   try {

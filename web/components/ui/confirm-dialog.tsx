@@ -1,7 +1,7 @@
 'use client';
 
+import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Modal } from '@/components/ui/modal';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   loading?: boolean;
 }
 
+// shadcn/ui-style AlertDialog built on Radix UI primitives.
+// The confirm button is a plain button so the dialog stays open while `loading` is true.
 export function ConfirmDialog({
   open,
   onClose,
@@ -27,20 +29,38 @@ export function ConfirmDialog({
   loading = false,
 }: ConfirmDialogProps) {
   return (
-    <Modal open={open} onClose={onClose} title={title} description={description} className="max-w-md">
-      <div className="mt-2 flex items-center justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
-          {cancelLabel}
-        </Button>
-        <Button
-          type="button"
-          variant={destructive ? 'danger' : 'primary'}
-          onClick={onConfirm}
-          loading={loading}
-        >
-          {confirmLabel}
-        </Button>
-      </div>
-    </Modal>
+    <AlertDialogPrimitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !loading) onClose();
+      }}
+    >
+      <AlertDialogPrimitive.Portal>
+        <AlertDialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px]" />
+        <AlertDialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-white p-6 shadow-xl focus:outline-none">
+          <AlertDialogPrimitive.Title className="font-heading text-lg font-semibold text-ink">
+            {title}
+          </AlertDialogPrimitive.Title>
+          <AlertDialogPrimitive.Description className="mt-1 text-sm text-ink-muted">
+            {description}
+          </AlertDialogPrimitive.Description>
+          <div className="mt-6 flex items-center justify-end gap-2">
+            <AlertDialogPrimitive.Cancel asChild>
+              <Button type="button" variant="outline" disabled={loading}>
+                {cancelLabel}
+              </Button>
+            </AlertDialogPrimitive.Cancel>
+            <Button
+              type="button"
+              variant={destructive ? 'danger' : 'primary'}
+              onClick={onConfirm}
+              loading={loading}
+            >
+              {confirmLabel}
+            </Button>
+          </div>
+        </AlertDialogPrimitive.Content>
+      </AlertDialogPrimitive.Portal>
+    </AlertDialogPrimitive.Root>
   );
 }

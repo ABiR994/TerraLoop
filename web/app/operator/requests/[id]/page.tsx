@@ -222,6 +222,7 @@ export default function OperatorRequestManagePage() {
                 <Input
                   type="date"
                   required
+                  min={new Date().toISOString().slice(0, 10)}
                   value={confirmedDate}
                   onChange={(e) => setConfirmedDate(e.target.value)}
                 />

@@ -31,7 +31,7 @@ export default function AdminPaymentsPage() {
     <div className="space-y-5">
       <div>
         <h2 className="font-heading text-2xl font-bold text-ink">Payment Transactions</h2>
-        <p className="text-sm text-ink-muted">All SSLCommerz payment records across the platform.</p>
+        <p className="text-sm text-ink-muted">All Stripe payment records across the platform.</p>
       </div>
       <Card className="overflow-hidden">
         {loading ? (

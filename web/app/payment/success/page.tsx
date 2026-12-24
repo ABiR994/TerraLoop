@@ -50,7 +50,7 @@ function PaymentSuccessInner() {
             Payment Completed
           </h1>
           <p className="mt-2 text-sm text-ink-muted">
-            Your payment was verified server-side with SSLCommerz. Your assigned operator
+            Your payment was verified server-side with Stripe. Your assigned operator
             can now proceed with waste sorting and recycling.
           </p>
         </>

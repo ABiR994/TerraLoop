@@ -272,8 +272,9 @@ userRouter.delete('/operators/:id', requireRole('ADMIN'), async (req: Request, r
     return;
   }
 
-  await db.collection('account').deleteMany({ userId: existing._id });
-  await db.collection('session').deleteMany({ userId: existing._id });
+  const authUserIds = [existing._id, String(existing._id), operatorId];
+  await db.collection('account').deleteMany({ userId: { $in: authUserIds } });
+  await db.collection('session').deleteMany({ userId: { $in: authUserIds } });
   await users.deleteOne({ _id: existing._id });
   res.json({ action: 'deleted', message: 'Unused operator account deleted.' });
 });

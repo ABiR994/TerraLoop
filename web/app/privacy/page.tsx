@@ -15,7 +15,7 @@ export default function PrivacyPage() {
           <p>
             Passwords are securely hashed via Better Auth, and API access is protected with
             signed JWT verification and strict role-based authorization. Payment card details
-            are processed directly by SSLCommerz and are never stored on TerraLoop servers.
+            are processed directly by Stripe and are never stored on TerraLoop servers.
           </p>
           <p>
             For questions regarding your data, contact us at{' '}

@@ -20,6 +20,11 @@ export const auth = betterAuth({
   secret: env.betterAuthSecret,
   database: mongodbAdapter(db, { client: mongoClient }),
   trustedOrigins: env.trustedOrigins,
+  advanced: {
+    ipAddress: {
+      ipAddressHeaders: ['x-forwarded-for'],
+    },
+  },
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,

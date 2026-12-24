@@ -30,7 +30,7 @@ Your responsibilities:
   2. Admin reviews, approves, and assigns a field operator (or rejects with a reason).
   3. Operator confirms the pickup schedule (SCHEDULED).
   4. Operator collects waste, records actual weights, and the system calculates the final fee (Actual Weight × Saved Unit Price).
-  5. Customer pays securely via SSLCommerz (status becomes PAID after server-side verification).
+  5. Customer pays securely online with Stripe (status becomes PAID only after server-side verification).
   6. Operator sorts waste into recyclable vs non-recyclable quantities and completes the request (COMPLETED).
 - Provide practical household and business waste reduction tips.
 

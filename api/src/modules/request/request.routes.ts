@@ -74,6 +74,13 @@ function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+// Dates are submitted as YYYY-MM-DD (UTC midnight). Reject anything before today.
+function isBeforeToday(date: Date): boolean {
+  const todayUtc = new Date();
+  todayUtc.setUTCHours(0, 0, 0, 0);
+  return date.getTime() < todayUtc.getTime();
+}
+
 const CANCELLABLE_BY_CUSTOMER: RequestStatus[] = ['REQUESTED', 'APPROVED', 'SCHEDULED'];
 const REJECTABLE_STATUSES: RequestStatus[] = ['REQUESTED', 'APPROVED', 'SCHEDULED'];
 const REASSIGNABLE_STATUSES: RequestStatus[] = ['APPROVED', 'SCHEDULED'];
@@ -157,6 +164,10 @@ requestRouter.post('/', requireRole('CUSTOMER'), async (req: Request, res: Respo
   const preferredDate = new Date(parsed.data.preferredPickupDate);
   if (Number.isNaN(preferredDate.getTime())) {
     sendError(res, 400, 'INVALID_DATE', 'Invalid preferred pickup date.');
+    return;
+  }
+  if (isBeforeToday(preferredDate)) {
+    sendError(res, 400, 'DATE_IN_PAST', 'Preferred pickup date cannot be in the past.');
     return;
   }
 
@@ -589,6 +600,10 @@ requestRouter.patch(
       sendError(res, 400, 'INVALID_DATE', 'Invalid confirmed pickup date.');
       return;
     }
+    if (isBeforeToday(confirmedDate)) {
+      sendError(res, 400, 'DATE_IN_PAST', 'Confirmed pickup date cannot be in the past.');
+      return;
+    }
 
     request.confirmedPickupDate = confirmedDate;
     request.confirmedTimeSlot = parsed.data.confirmedTimeSlot;
@@ -678,6 +693,22 @@ requestRouter.patch(
         return;
       }
       item.actualWeightKg = Math.round(weight * 100) / 100;
+    }
+
+    // Sanity check: a collected weight far above the estimate must be explained in the notes.
+    const largeDeviation = request.items.filter(
+      (item) => (item.actualWeightKg ?? 0) > item.estimatedWeightKg * 2 + 1
+    );
+    if (largeDeviation.length > 0 && !(parsed.data.collectionNotes ?? '').trim()) {
+      sendError(
+        res,
+        400,
+        'NOTES_REQUIRED',
+        `Actual weight is much higher than estimated for ${largeDeviation
+          .map((item) => item.categoryName)
+          .join(', ')}. Add a collection note explaining the difference.`
+      );
+      return;
     }
 
     // Backend-only Final Fee Calculation using saved unit prices

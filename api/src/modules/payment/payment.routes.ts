@@ -133,6 +133,23 @@ paymentRouter.post('/init', requireRole('CUSTOMER'), async (req: Request, res: R
     return;
   }
 
+  // Retry safety: close any earlier unfinished checkout sessions so only ONE session can be paid.
+  const staleAttempts = await Payment.find({
+    requestId: request._id,
+    status: 'PENDING',
+    providerSessionId: { $ne: null },
+  });
+  for (const stale of staleAttempts) {
+    try {
+      await stripe.checkout.sessions.expire(String(stale.providerSessionId));
+    } catch {
+      // Already completed/expired on Stripe's side: nothing to close.
+    }
+    stale.status = 'FAILED';
+    stale.rawStatus = 'SUPERSEDED';
+    await stale.save();
+  }
+
   // Unique transaction ID per attempt allows safe retries after FAILED/CANCELLED
   const tranId = `TL-${request.requestNumber}-${randomBytes(3).toString('hex').toUpperCase()}`;
 
