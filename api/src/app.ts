@@ -1,5 +1,11 @@
 import cors from 'cors';
-import helmet from 'helmet';
+import {
+  crossOriginResourcePolicy,
+  referrerPolicy,
+  strictTransportSecurity,
+  xContentTypeOptions,
+  xFrameOptions,
+} from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { toNodeHandler } from 'better-auth/node';
@@ -13,7 +19,13 @@ const app: Express = express();
 
 // The API runs behind a proxy (Render / Vercel); needed for correct client IPs.
 app.set('trust proxy', env.trustProxyHops);
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.disable('x-powered-by');
+// Security headers (named helmet middlewares: they type-check under both ESM and CommonJS builds).
+app.use(xContentTypeOptions());
+app.use(xFrameOptions({ action: 'deny' }));
+app.use(referrerPolicy({ policy: 'no-referrer' }));
+app.use(strictTransportSecurity({ maxAge: 15552000, includeSubDomains: true }));
+app.use(crossOriginResourcePolicy({ policy: 'cross-origin' }));
 
 // Public AI endpoint: protect the Gemini quota (per-IP and overall caps).
 const chatPerIpLimiter = rateLimit({
